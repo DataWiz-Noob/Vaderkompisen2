@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eaf3ff">
+  <!-- iOS webbapp-inställningar och ikon -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Väderkompisen">
+  <link id="apple-touch-icon" rel="apple-touch-icon">
+  <title>Väderkompisen</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17243a;
+      --muted: #607087;
+      --blue: #2864b4;
+      --panel: #ffffff;
+      --bg: #edf4fb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 28px 16px;
+      display: grid; place-items: center;
+      background: linear-gradient(145deg, #eaf3ff, #f8fbff);
+      color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    main {
+      width: min(100%, 520px); padding: 28px;
+      background: var(--panel); border-radius: 24px;
+      box-shadow: 0 16px 48px #24466b18;
+    }
+    .eyebrow { color: var(--blue); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: .78rem; }
+    h1 { margin: 8px 0 4px; font-size: clamp(1.8rem, 6vw, 2.4rem); }
+    .updated { color: var(--muted); font-size: .9rem; margin: 0 0 24px; }
+    .temperatures { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .temperature {
+      padding: 18px; border-radius: 18px; background: var(--bg);
+    }
+    .temperature span { display: block; color: var(--muted); font-size: .9rem; }
+    .temperature strong { display: block; margin-top: 5px; font-size: clamp(2rem, 8vw, 2.8rem); }
+    .weather { margin: 18px 0 24px; font-size: 1.1rem; }
+    h2 { font-size: 1.2rem; margin: 0 0 12px; }
+    .advice {
+      margin: 0; padding: 0; list-style: none; display: grid; gap: 10px;
+    }
+    .advice li {
+      display: flex; gap: 10px; align-items: flex-start;
+      padding: 12px 14px; border-radius: 14px; background: #f5f8fc;
+      line-height: 1.4;
+    }
+    .advice li span { font-size: 1.3rem; }
+    .message { color: var(--muted); margin: 18px 0 0; min-height: 1.4em; font-size: .9rem; }
+    button {
+      margin-top: 16px; border: 0; border-radius: 999px;
+      padding: 11px 17px; background: var(--blue); color: white;
+      font: inherit; font-weight: 650; cursor: pointer;
+    }
+    button:focus-visible { outline: 3px solid #9dc5ff; outline-offset: 3px; }
+    @media (max-width: 380px) {
+      main { padding: 21px; }
+      .temperatures { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Väderkompisen</div>
+    <h1 id="city-name">Hämtar plats …</h1>
+    <p class="updated" id="updated">Hämtar vädret …</p>
+
+    <section class="temperatures" aria-label="Temperaturer">
+      <div class="temperature">
+        <span>Temperatur just nu</span>
+        <strong id="temperature">–</strong>
+      </div>
+      <div class="temperature">
+        <span>Känns som</span>
+        <strong id="feels-like">–</strong>
+      </div>
+    </section>
+
+    <p class="weather" id="weather-description" aria-live="polite">Vädret hämtas …</p>
+
+    <section>
+      <h2>Det här är bra att ha på sig</h2>
+      <ul class="advice" id="clothing-advice">
+        <li><span>⏳</span><div>Hämtar klädtips …</div></li>
+      </ul>
+    </section>
+
+    <p class="message" id="status" role="status"></p>
+    <button id="refresh" type="button">Uppdatera vädret</button>
+  </main>
+
+  <script>
+    // Skapar en 180x180 PNG-ikon för iOS hemskärm (grön ring mot gul bakgrund)
+    function createIosIcon() {
+      const size = 180;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+
+      // Gul bakgrund
+      ctx.fillStyle = "#FFD60A";
+      ctx.fillRect(0, 0, size, size);
+
+      // Rund grön ring
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, 52, 0, Math.PI * 2);
+      ctx.strokeStyle = "#1E9E4A";
+      ctx.lineWidth = 22;
+      ctx.stroke();
+
+      document.getElementById("apple-touch-icon").href = canvas.toDataURL("image/png");
+    }
+
+    createIosIcon();
+
+    const FALLBACK_LOCATION = {
+      latitude: 59.3293,
+      longitude: 18.0686,
+      city: "Stockholm"
+    };
+
+    const weatherDescriptions = {
+      0: "Klart",
+      1: "Mestadels klart",
+      2: "Delvis molnigt",
+      3: "Mulet",
+      45: "Dimma",
+      48: "Dimma med frost",
+      51: "Lätt duggregn",
+      53: "Duggregn",
+      55: "Kraftigt duggregn",
+      56: "Underkylt duggregn",
+      57: "Kraftigt underkylt duggregn",
+      61: "Lätt regn",
+      63: "Regn",
+      65: "Kraftigt regn",
+      66: "Underkylt regn",
+      67: "Kraftigt underkylt regn",
+      71: "Lätt snöfall",
+      73: "Snöfall",
+      75: "Kraftigt snöfall",
+      77: "Snökorn",
+      80: "Lätta regnskurar",
+      81: "Regnskurar",
+      82: "Kraftiga regnskurar",
+      85: "Lätta snöbyar",
+      86: "Kraftiga snöbyar",
+      95: "Åska",
+      96: "Åska med hagel",
+      99: "Kraftig åska med hagel"
+    };
+
+    function addTip(list, emoji, text) {
+      const item = document.createElement("li");
+      const icon = document.createElement("span");
+      const description = document.createElement("div");
+      icon.textContent = emoji;
+      description.textContent = text;
+      item.append(icon, description);
+      list.append(item);
+    }
+
+    function getClothingAdvice(temperature, feelsLike, current) {
+      const advice = [];
+      const temp = Math.min(temperature, feelsLike);
+
+      if (temp <= -5) {
+        advice.push(["🥾", "Ta varma skor eller vinterkängor."]);
+        advice.push(["🧥", "Ta en tjock, varm vinterjacka."]);
+        advice.push(["🧤", "Mössa och vantar är också en bra idé."]);
+      } else if (temp <= 5) {
+        advice.push(["🥾", "Ta ordentliga, varma skor."]);
+        advice.push(["🧥", "Ta en varm jacka."]);
+        advice.push(["🧣", "En mössa eller halsduk kan vara skönt."]);
+      } else if (temp <= 14) {
+        advice.push(["🧥", "Ta en jacka eller varm tröja."]);
+        advice.push(["👟", "Vanliga skor passar bra."]);
+      } else if (temp <= 19) {
+        advice.push(["🧥", "Ta en lätt jacka eller tröja."]);
+      } else if (temp <= 24) {
+        advice.push(["👕", "Lätta kläder passar bra."]);
+      } else {
+        advice.push(["👕", "Ta kortärmat och svala kläder."]);
+      }
+
+      const code = current.weather_code;
+      const isRain = current.rain > 0 ||
+        [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(code);
+      const isSnow = current.snowfall > 0 ||
+        [71, 73, 75, 77, 85, 86].includes(code);
+
+      if (isRain) advice.push(["☔", "Det kan regna – ta paraply eller regnjacka."]);
+      if (isSnow) advice.push(["❄️", "Det snöar – välj gärna varma skor som tål väta."]);
+
+      return advice;
+    }
+
+    // Hämtar webbläsarens position med fallback till Stockholm
+    function getBrowserCoordinates() {
+      return new Promise((resolve) => {
+        if (!("geolocation" in navigator)) {
+          resolve({ ...FALLBACK_LOCATION, isFallback: true });
+          return;
+        }
+
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            resolve({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              isFallback: false
+            });
+          },
+          () => {
+            resolve({ ...FALLBACK_LOCATION, isFallback: true });
+          },
+          { timeout: 8000, maximumAge: 5 * 60 * 1000 }
+        );
+      });
+    }
+
+    // Slår upp närmaste stad utifrån koordinater
+    async function getNearestCity(lat, lon) {
+      try {
+        const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=sv`;
+        const response = await fetch(url);
+        if (!response.ok) return "Din plats";
+        const data = await response.json();
+        return data.city || data.locality || data.principalSubdivision || "Din plats";
+      } catch {
+        return "Din plats";
+      }
+    }
+
+    async function loadWeather() {
+      const status = document.getElementById("status");
+      const button = document.getElementById("refresh");
+      const cityHeading = document.getElementById("city-name");
+      button.disabled = true;
+      status.textContent = "Hämtar plats och senaste vädret …";
+
+      try {
+        const coords = await getBrowserCoordinates();
+        const city = coords.isFallback
+          ? FALLBACK_LOCATION.city
+          : await getNearestCity(coords.latitude, coords.longitude);
+
+        cityHeading.textContent = city;
+        document.title = `Väderkompisen – ${city}`;
+
+        const apiUrl =
+          `https://api.open-meteo.com/v1/forecast` +
+          `?latitude=${coords.latitude}&longitude=${coords.longitude}` +
+          `&current=temperature_2m,apparent_temperature,precipitation,rain,snowfall,weather_code` +
+          `&temperature_unit=celsius&timezone=auto`;
+
+        const response = await fetch(apiUrl);
+        if (!response.ok) throw new Error("Väderdata kunde inte hämtas.");
+        const data = await response.json();
+        const current = data.current;
+
+        if (!current) throw new Error("Det saknas aktuella väderuppgifter.");
+
+        const temperature = current.temperature_2m;
+        const feelsLike = current.apparent_temperature;
+        document.getElementById("temperature").textContent = `${Math.round(temperature)}°`;
+        document.getElementById("feels-like").textContent = `${Math.round(feelsLike)}°`;
+        document.getElementById("weather-description").textContent =
+          weatherDescriptions[current.weather_code] ?? "Väderuppgift saknas";
+
+        const time = new Date(current.time);
+        document.getElementById("updated").textContent =
+          `Senast uppdaterat: ${time.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })}`;
+
+        const list = document.getElementById("clothing-advice");
+        list.replaceChildren();
+        getClothingAdvice(temperature, feelsLike, current).forEach(([emoji, tip]) =>
+          addTip(list, emoji, tip)
+        );
+
+        status.textContent = coords.isFallback
+          ? "Kunde inte hämta din plats – visar vädret i Stockholm."
+          : `Visar vädret i ${city} just nu.`;
+      } catch (error) {
+        status.textContent = "Kunde inte hämta vädret. Kontrollera internet och försök igen.";
+        document.getElementById("weather-description").textContent = "Vädret är tillfälligt otillgängligt.";
+        document.getElementById("clothing-advice").replaceChildren();
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    document.getElementById("refresh").addEventListener("click", loadWeather);
+    loadWeather();
+    // Uppdatera automatiskt var tionde minut.
+    setInterval(loadWeather, 10 * 60 * 1000);
+  </script>
+</body>
+</html>
